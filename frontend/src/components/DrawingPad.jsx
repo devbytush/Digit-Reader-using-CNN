@@ -1,5 +1,4 @@
 import React, { useRef, useState, useEffect, useCallback } from "react";
-import { motion } from "framer-motion";
 
 export default function DrawingPad({ onRecognize, loading }) {
   const canvasRef = useRef(null);
@@ -53,7 +52,7 @@ export default function DrawingPad({ onRecognize, loading }) {
     ctx.clearRect(0, 0, size, size);
 
     // Subtle guide grid inside drawing area
-    ctx.strokeStyle = "rgba(184, 201, 166, 0.4)";
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.1)";
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 6]);
     ctx.strokeRect(size * 0.15, size * 0.15, size * 0.7, size * 0.7);
@@ -64,7 +63,7 @@ export default function DrawingPad({ onRecognize, loading }) {
 
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
-    ctx.strokeStyle = "#213AA0";
+    ctx.strokeStyle = "#8BEBFF";
 
     for (const stroke of allStrokes) {
       if (!stroke.points || stroke.points.length === 0) continue;
@@ -72,7 +71,7 @@ export default function DrawingPad({ onRecognize, loading }) {
 
       if (stroke.points.length === 1) {
         const pt = stroke.points[0];
-        ctx.fillStyle = "#213AA0";
+        ctx.fillStyle = "#8BEBFF";
         ctx.beginPath();
         ctx.arc(pt.x * size, pt.y * size, ctx.lineWidth / 2, 0, Math.PI * 2);
         ctx.fill();
@@ -236,7 +235,7 @@ export default function DrawingPad({ onRecognize, loading }) {
       {/* Canvas container */}
       <div
         ref={containerRef}
-        className="relative w-full aspect-square rounded-lg border-2 border-ink bg-[#D3DEC2] overflow-hidden shadow-inner flex items-center justify-center select-none"
+        className="relative w-full aspect-square rounded-2xl border border-rule-soft bg-[#0A1128] overflow-hidden flex items-center justify-center select-none"
       >
         <canvas
           ref={canvasRef}
@@ -249,9 +248,9 @@ export default function DrawingPad({ onRecognize, loading }) {
 
         {!hasStrokes && (
           <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-center gap-1.5 text-center px-6">
-            <span className="font-display font-semibold text-lg text-ink">Draw a digit here</span>
-            <span className="text-muted text-xs">Write with mouse, stylus, or finger</span>
-            <div className="mt-2 flex items-center gap-1.5 text-[11px] text-muted/80 bg-paper/60 px-2.5 py-1 rounded-full border border-rule/50">
+            <span className="font-display font-semibold text-lg text-[#E9EEFC]">Draw a digit here</span>
+            <span className="text-[#B4BED8] text-xs">Write with mouse, stylus, or finger</span>
+            <div className="mt-2 flex items-center gap-1.5 text-[11px] text-[#B4BED8] bg-white/10 px-2.5 py-1 rounded-full border border-white/15">
               <span>Auto-reads on pen lift</span>
             </div>
           </div>
@@ -272,7 +271,7 @@ export default function DrawingPad({ onRecognize, loading }) {
             type="button"
             onClick={handleUndo}
             disabled={!hasStrokes || loading}
-            className="px-3 py-1.5 text-xs font-semibold rounded border border-ink/40 text-ink bg-transparent hover:bg-ink/10 active:scale-95 disabled:opacity-40 disabled:pointer-events-none transition-all"
+            className="btn !px-3 !py-1.5 !text-xs"
             title="Undo stroke (Ctrl+Z)"
           >
             Undo
@@ -281,7 +280,7 @@ export default function DrawingPad({ onRecognize, loading }) {
             type="button"
             onClick={handleClear}
             disabled={!hasStrokes || loading}
-            className="px-3 py-1.5 text-xs font-semibold rounded border border-ink/40 text-ink bg-transparent hover:bg-ink/10 active:scale-95 disabled:opacity-40 disabled:pointer-events-none transition-all"
+            className="btn !px-3 !py-1.5 !text-xs"
             title="Clear canvas"
           >
             Clear
@@ -290,7 +289,7 @@ export default function DrawingPad({ onRecognize, loading }) {
             type="button"
             onClick={triggerRecognition}
             disabled={!hasStrokes || loading}
-            className="px-4 py-1.5 text-xs font-bold rounded bg-ink text-paper hover:bg-ink-deep active:scale-95 disabled:opacity-40 disabled:pointer-events-none transition-all shadow-sm"
+            className="btn btn-primary !px-4 !py-1.5 !text-xs"
           >
             Run Now
           </button>

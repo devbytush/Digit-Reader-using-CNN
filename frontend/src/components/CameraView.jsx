@@ -117,7 +117,7 @@ export default function CameraView({ onRecognize, loading }) {
   return (
     <div className="flex flex-col gap-3">
       {/* Video / Preview Surface */}
-      <div className="relative w-full aspect-square rounded-lg border-2 border-ink bg-[#D3DEC2] overflow-hidden shadow-inner flex items-center justify-center">
+      <div className="relative w-full aspect-square rounded-2xl border border-rule-soft bg-paper/60 backdrop-blur-sm overflow-hidden shadow-inner flex items-center justify-center">
         {/* Flash animation overlay */}
         {flash && <div className="absolute inset-0 bg-white z-20 pointer-events-none animate-pulse" />}
 
@@ -165,7 +165,7 @@ export default function CameraView({ onRecognize, loading }) {
             <button
               type="button"
               onClick={startCamera}
-              className="mt-2 px-5 py-2 rounded bg-ink text-paper font-semibold text-sm hover:bg-ink-deep active:scale-95 transition-all shadow-sm"
+              className="mt-2 px-5 py-2 rounded-full bg-ink text-paper font-semibold text-sm hover:bg-ink-deep active:scale-95 transition-all shadow-sm"
             >
               Open Camera
             </button>
@@ -216,7 +216,7 @@ export default function CameraView({ onRecognize, loading }) {
               <button
                 type="button"
                 onClick={toggleCameraFacing}
-                className="px-3 py-2 text-xs font-semibold rounded border border-ink/40 text-ink hover:bg-ink/10"
+                className="px-3 py-2 text-xs font-semibold rounded-full border border-rule-soft text-on-desk hover:bg-on-desk/10"
                 title="Flip camera"
               >
                 Flip
@@ -225,7 +225,7 @@ export default function CameraView({ onRecognize, loading }) {
             <button
               type="button"
               onClick={stopCamera}
-              className="px-3 py-2 text-xs font-semibold rounded border border-ink/40 text-ink hover:bg-ink/10"
+              className="px-3 py-2 text-xs font-semibold rounded-full border border-rule-soft text-on-desk hover:bg-on-desk/10"
             >
               Cancel
             </button>
@@ -237,7 +237,7 @@ export default function CameraView({ onRecognize, loading }) {
             <button
               type="button"
               onClick={startCamera}
-              className="flex-1 py-2 px-4 rounded bg-ink text-paper font-semibold text-xs hover:bg-ink-deep active:scale-95 transition-all"
+              className="flex-1 py-2 px-4 rounded-full bg-ink text-paper font-semibold text-xs hover:bg-ink-deep active:scale-95 transition-all"
             >
               Retake Photo
             </button>

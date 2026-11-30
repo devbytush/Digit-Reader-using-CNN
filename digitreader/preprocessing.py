@@ -9,7 +9,9 @@ to a 20x20 box and centred by centre of mass (the way MNIST was prepared).
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from io import BytesIO
+from typing import Any
 
 import numpy as np
 from PIL import Image, ImageFilter, ImageOps, UnidentifiedImageError
@@ -71,8 +73,12 @@ def column_runs(mask: np.ndarray) -> list[tuple[int, int]]:
     return list(zip(np.flatnonzero(edges == 1).tolist(), np.flatnonzero(edges == -1).tolist()))
 
 
-def center_on_canvas(glyph: np.ndarray) -> np.ndarray:
-    """Fit into 20x20, place on 28x28, then centre by centre of mass (MNIST style)."""
+def center_on_canvas(glyph: np.ndarray, *, trace: dict[str, Any] | None = None) -> np.ndarray:
+    """Fit into 20x20, place on 28x28, then centre by centre of mass (MNIST style).
+
+    If ``trace`` is given it receives the intermediate ``fitted`` and ``placed`` images and the
+    centre-of-mass ``shift``; the returned canvas is identical either way.
+    """
     height, width = glyph.shape
     scale = 20.0 / max(height, width)
     resized = Image.fromarray(glyph).resize(
@@ -84,13 +90,19 @@ def center_on_canvas(glyph: np.ndarray) -> np.ndarray:
     canvas[top : top + resized.height, left : left + resized.width] = np.asarray(
         resized, dtype=np.float32
     )
+    if trace is not None:
+        trace["fitted"] = np.asarray(resized, dtype=np.uint8)
+        trace["placed"] = np.rint(canvas).astype(np.uint8)
 
+    shift_y = shift_x = 0
     total = canvas.sum()
     if total > 0:
         ys, xs = np.indices(canvas.shape)
         shift_y = int(round(13.5 - (ys * canvas).sum() / total))
         shift_x = int(round(13.5 - (xs * canvas).sum() / total))
         canvas = np.roll(canvas, (shift_y, shift_x), axis=(0, 1))
+    if trace is not None:
+        trace["shift"] = (shift_y, shift_x)
     return canvas / 255.0
 
 
@@ -117,27 +129,44 @@ def smooth_for_segmentation(gray: np.ndarray) -> np.ndarray:
     return np.asarray(Image.fromarray(gray).filter(ImageFilter.GaussianBlur(sigma)), dtype=np.uint8)
 
 
-def prepare_from_gray(
+@dataclass
+class PreprocessResult:
+    """Model input plus every intermediate image, for explanation and debugging."""
+
+    tensor: np.ndarray  # (1, 28, 28, 1) float32, exactly what the model receives
+    stages: dict[str, np.ndarray] = field(default_factory=dict)  # uint8 images, in pipeline order
+    meta: dict[str, Any] = field(default_factory=dict)
+
+
+def analyze_gray(
     gray: np.ndarray,
     *,
     min_ink_ratio: float = DEFAULT_MIN_INK_RATIO,
     stretch_contrast: bool = False,
     robust: bool = False,
-) -> np.ndarray:
-    """Upright grayscale uint8 image -> float32 tensor of shape (1, 28, 28, 1).
+) -> PreprocessResult:
+    """Run the pipeline on an upright grayscale uint8 image and keep every stage.
 
-    ``stretch_contrast`` rescales the stroke so its brightest pixel is 255, as in MNIST.
-    It is off by default (the production behaviour); the evaluation harness measures
-    whether turning it on helps. ``robust`` flattens uneven lighting and smooths noise before
-    locating the digit; the pixels that reach the model still come from the original image.
+    ``stretch_contrast`` rescales the stroke so its brightest pixel is 255, as in MNIST. ``robust``
+    flattens uneven lighting and smooths noise *only to locate the digit*; the pixels that reach the
+    model still come from the original image. Both are off by default here (the original pipeline);
+    the API enables them together (see eval/results/pipeline_eval_variants.json).
     """
-    gray = to_light_on_dark(gray)
+    stages: dict[str, np.ndarray] = {"grayscale": gray}
+    border = np.concatenate((gray[0, :], gray[-1, :], gray[:, 0], gray[:, -1]))
+    inverted = float(np.median(border)) >= 127
+
+    oriented = to_light_on_dark(gray)
+    stages["oriented"] = oriented
     if robust:
-        gray = flatten_background(gray)
-        segmentation = smooth_for_segmentation(gray)
+        working = flatten_background(oriented)
+        stages["flattened"] = working
+        segmentation = smooth_for_segmentation(working)
     else:
-        segmentation = gray
-    foreground = segmentation > otsu_threshold(segmentation)
+        working = segmentation = oriented
+    threshold = otsu_threshold(segmentation)
+    foreground = segmentation > threshold
+    stages["mask"] = foreground.astype(np.uint8) * 255
 
     runs = column_runs(foreground)
     if not runs:
@@ -153,10 +182,41 @@ def prepare_from_gray(
         raise PreprocessError(422, "The digit is too small or faint. Move closer and try again.")
 
     # Keep original stroke intensity for smoother, MNIST-like edges.
-    glyph = np.where(mask, gray[top:bottom, left:right], 0).astype(np.uint8)
+    glyph = np.where(mask, working[top:bottom, left:right], 0).astype(np.uint8)
     if stretch_contrast and glyph.max() > 0:
         glyph = np.rint(glyph.astype(np.float32) * (255.0 / glyph.max())).astype(np.uint8)
-    return center_on_canvas(glyph).reshape(1, 28, 28, 1)
+    stages["glyph"] = glyph
+
+    trace: dict[str, Any] = {}
+    canvas = center_on_canvas(glyph, trace=trace)
+    stages["fitted"] = trace["fitted"]
+    stages["placed"] = trace["placed"]
+    stages["centered"] = np.rint(canvas * 255.0).astype(np.uint8)
+
+    meta = {
+        "image_size": [int(gray.shape[0]), int(gray.shape[1])],
+        "inverted": bool(inverted),
+        "otsu_threshold": int(threshold),
+        "bbox": [int(left), int(top), int(right), int(bottom)],
+        "ink_ratio": float(mask.sum() / foreground.size),
+        "com_shift": [int(trace["shift"][0]), int(trace["shift"][1])],
+        "robust": bool(robust),
+        "stretch_contrast": bool(stretch_contrast),
+    }
+    return PreprocessResult(tensor=canvas.reshape(1, 28, 28, 1), stages=stages, meta=meta)
+
+
+def prepare_from_gray(
+    gray: np.ndarray,
+    *,
+    min_ink_ratio: float = DEFAULT_MIN_INK_RATIO,
+    stretch_contrast: bool = False,
+    robust: bool = False,
+) -> np.ndarray:
+    """Upright grayscale uint8 image -> float32 tensor of shape (1, 28, 28, 1)."""
+    return analyze_gray(
+        gray, min_ink_ratio=min_ink_ratio, stretch_contrast=stretch_contrast, robust=robust
+    ).tensor
 
 
 def prepare_tensor(

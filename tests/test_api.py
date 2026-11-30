@@ -9,6 +9,11 @@ def test_health_and_ready(client):
     assert client.get("/ready").json() == {"status": "ready"}
 
 
+@pytest.mark.parametrize("path", ["/classic", "/visualize", "/visualize.html"])
+def test_legacy_ui_routes_are_removed(client, path):
+    assert client.get(path).status_code == 404
+
+
 def test_every_real_mnist_digit_is_read_correctly(client, mnist_samples, photo):
     """End to end: HTTP upload -> preprocessing -> real CNN, on one real digit per class."""
     for digit, glyph in mnist_samples:
@@ -99,3 +104,21 @@ def test_websocket_oversize_message_is_refused(client, monkeypatch):
     with client.websocket_connect("/ws/draw") as ws:
         ws.send_json({"image": "A" * 6000})
         assert "too large" in ws.receive_json()["error"].lower()
+
+
+def test_model_input_is_opt_in_and_matches_the_lab(client, mnist_samples, photo):
+    """include_input returns the exact tensor the model saw: identical to the Lab's, absent by default."""
+    digit, glyph = mnist_samples[9]
+    files = {"file": ("d.png", photo(glyph), "image/png")}
+    assert client.post("/v1/convert", files=files).json()["model_input"] is None
+    with_input = client.post("/v1/convert?include_input=true", files=files).json()
+    lab = client.post("/v1/preprocess", files=files).json()
+    assert with_input["digit"] == digit
+    assert with_input["model_input"] == lab["tensor"]
+    assert len(with_input["model_input"]) == 28 and len(with_input["model_input"][0]) == 28
+
+
+def test_base64_endpoint_supports_include_input(client, mnist_samples, photo):
+    payload = base64.b64encode(photo(mnist_samples[0][1])).decode()
+    body = client.post("/v1/convert-base64?include_input=true", json={"image": payload}).json()
+    assert len(body["model_input"]) == 28

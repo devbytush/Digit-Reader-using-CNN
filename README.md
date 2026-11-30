@@ -39,7 +39,7 @@ It is built to cope with real photos rather than only clean MNIST test images. P
 | **Robust preprocessing** | Auto-inversion, Otsu thresholding, noise rejection, cropping and center-of-mass centering. |
 | **Clean JSON API** | Typed responses, size limits, health and readiness probes, and interactive docs at `/docs`. |
 | **Copy and history** | Copy the result as text and revisit earlier readings in the session. |
-| **3D network visualizer** | A scroll-driven tour of every layer, from the input pixels to the final decision, plus training curves, a confusion matrix and the filters the first layer learned. Open it from the **Visualize** button. |
+| **3D network explorer** | Inspect the live CNN activations and model details in the Network view inside the React app. |
 | **Keyboard friendly** | `C` camera, `U` upload, `D` draw, `Space` capture, `Esc` close camera, `Ctrl+Z` undo a stroke. |
 
 ## How it works
@@ -55,22 +55,25 @@ It is built to cope with real photos rather than only clean MNIST test images. P
 
 - **Model:** TensorFlow / Keras CNN trained on MNIST, exported as `mnist_cnn.keras`
 - **Backend:** FastAPI, Uvicorn, Pydantic v2, NumPy, Pillow, WebSockets
-- **Modern Frontend (React):** React 18, Vite, GSAP 3, Lenis, Framer Motion, Tailwind CSS (served at `/react`)
-- **Classic Frontend:** Standalone vanilla `index.html` (canvas, `getUserMedia`, zero build step)
-- **3D Network Visualizer:** Three.js, GSAP ScrollTrigger, Lenis (served at `/visualize`)
+- **Modern Frontend (React):** React 18, Vite, GSAP 3, Lenis, Three.js and Tailwind CSS (served at `/` and `/react`)
 - **Hosting:** Render
 
 ## Project structure
 
 ```text
 Digit-Reader-using-CNN/
-├── main.py                       # FastAPI app: preprocessing, inference, endpoints, WebSockets
-├── index.html                    # Classic frontend served at "/" (camera, upload, draw)
-├── visualize.html                # 3D network visualizer served at "/visualize"
-├── visualize.py                  # Builds exported_model/viz_data.json for the visualizer
+├── main.py                       # FastAPI app: inference, endpoints, WebSockets
+├── digitreader/                  # Pure, unit-tested logic with no web-framework imports
+│   ├── preprocessing.py          # Photo -> MNIST-style 28x28 tensor (and every intermediate stage)
+│   ├── lab.py                    # Turns those stages into the JSON the Preprocessing Lab shows
+│   └── explain.py                # Real weights and activations for Learning Mode
+├── tests/                        # pytest suite (+ tests/e2e real-browser scripts)
+├── eval/                         # Pipeline accuracy harness and recorded results
+├── visualize.py                  # Builds exported_model/viz_data.json used by the React Network view
 ├── frontend/                     # Modern React frontend (Vite + GSAP + Lenis + Tailwind)
 │   ├── src/                      # React components (DrawingPad, Camera, Upload, Results, History)
-│   ├── dist/                     # Production build served at "/react"
+│   │   └── views/                # Studio, Lab, Network and Learn views
+│   ├── dist/                     # Production build served at "/" and "/react"
 │   └── package.json
 ├── requirements.txt              # Python dependencies
 ├── exported_model/
@@ -112,9 +115,9 @@ Open **http://localhost:8000**. The app and the API are served from the same add
 
 Browsers only allow camera access on `localhost` or HTTPS. To test on a phone, expose port 8000 through an HTTPS tunnel such as ngrok or cloudflared and open the tunnel URL. The page and API then share one origin, so no extra setup is needed.
 
-## Network visualizer
+## Network view
 
-Press **Visualize** on the main page to see how the network reads your digit. Scroll to follow the signal through every layer in 3D, then see how the model was trained. Drag the scene to look around, hover a feature map for details, and use the **Try another digit** panel to draw or upload a new one and watch every layer update.
+Open **Network** in the React app to see how the network reads your digit. Explore the real activations for every layer in 3D, hover a feature map for details, and use the Studio to read another digit.
 
 The 3D tour works out of the box. To add the training curves, test accuracy, confusion matrix and sample digits, generate the data once:
 
@@ -170,16 +173,17 @@ curl -X POST -F "file=@digit.jpg" https://digit-reader-using-cnn.onrender.com/v1
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /` | The classic web app |
-| `GET /react` | The modern React + GSAP + Lenis web app |
+| `GET /` | The modern React studio |
+| `GET /react` | The modern React studio |
 | `POST /v1/convert-base64` | Convert a base64-encoded image string to text |
 | `GET /v1/metrics` | Model parameters, uptime, and request stats |
 | `WS /ws/draw` | WebSocket for real-time streaming digit recognition |
 | `GET /health` | Liveness probe |
 | `GET /ready` | Readiness probe, succeeds once the model is loaded |
-| `GET /visualize` | The 3D network visualizer |
-| `GET /v1/model` | Architecture, kernels and training data for the visualizer |
+| `GET /v1/model` | Architecture, kernels and training data for the React Network view |
 | `POST /v1/trace` | Runs an image and returns every layer's activations |
+| `POST /v1/explain` | The real input, first-layer weights and every layer's activations (powers Learning Mode; gzip-compressed, about 40 KB on the wire) |
+| `POST /v1/preprocess` | Every real preprocessing stage for an image, plus how the original and robust pipelines each read it |
 | `GET /docs` | Interactive Swagger UI |
 
 ### Configuration
@@ -198,16 +202,16 @@ Settings can be overridden with environment variables prefixed `D2T_`:
 ## Deploy on Render
 
 1. Create a new **Web Service** from this repository.
-2. Set the build command to `pip install -r requirements.txt`.
+2. Set the build command to `bash render-build.sh`. It installs the Python dependencies **and** builds the React app.
 3. Set the start command to `uvicorn main:app --host 0.0.0.0 --port $PORT`.
 4. Deploy. Render gives you a public HTTPS URL, which also satisfies the browser's camera requirement.
 
 Because the frontend is served by the same app, it automatically calls the API on its own origin.
 
-> **React app (`/react`).** `frontend/dist` is git-ignored, so `/react` only works if the build step runs
-> (`cd frontend && npm ci && npm run build`). The command above installs Python dependencies only, so on a plain
-> Python build `/react` returns 404 while `/` and `/visualize` still work. Add the frontend build to your build
-> command if your build image provides Node.
+> **Why the script?** `frontend/dist` is git-ignored, so the React app at `/` (and the Lab at `/react/#/lab`) exists
+> only if the frontend is built during the deploy. With the old build command (`pip install -r requirements.txt` alone),
+> `/` redirects to the API docs and `/react` returns 404. Render's native runtimes include Node and npm at build time,
+> so one script can do both. Pin versions in the dashboard (`PYTHON_VERSION`) or `engines.node` in `frontend/package.json` if you need to.
 
 ## Development
 
@@ -217,7 +221,10 @@ ruff check .          # lint
 pytest -q             # unit + API tests (loads the real model; about 10 s)
 ```
 
-CI (`.github/workflows/ci.yml`) runs the same checks plus the frontend build on every push and pull request.
+Frontend: `cd frontend && npm test` (Vitest). A real-browser check of the React app lives in
+`tests/e2e/react_history_flow.py` (see its docstring; it needs Playwright and is not part of CI).
+
+CI (`.github/workflows/ci.yml`) runs the backend checks plus the frontend tests and build on every push and pull request.
 Image preprocessing lives in `digitreader/preprocessing.py`, a pure module with no web-framework imports.
 
 ## Pipeline accuracy
@@ -261,6 +268,47 @@ test digits, there is one random seed, and with 1000 images per condition each 9
 +/-2.7 points near 76%. On clean photos the new default flipped 3 images the wrong way and none the right way (p = 0.25, not
 distinguishable from chance), so a cost of up to about 0.3 points there cannot be ruled out. Real phone photos should be
 evaluated before quoting a field number.
+
+## Preprocessing Lab
+
+Open **Lab** in the React app (`/react/#/lab`) and choose a photo. It calls `POST /v1/preprocess` and shows:
+
+- **Every pipeline stage**: grayscale, bright-on-dark orientation, lighting flattening, the ink mask, the cropped digit, the
+  20 px fit, the 28x28 placement and the final model input. Each image is a real intermediate of the production pipeline
+  (`analyze_gray`), labelled *real*; none is an illustration. Descriptions quote the real parameters (the Otsu threshold,
+  whether the image was inverted, the centring shift).
+- **The exact model input** as a 28x28 pixel grid you can inspect with the mouse or arrow keys.
+- **Both pipelines side by side**: the original and the robust pipeline each read the same upload, with the model's full
+  10-way probabilities. When they disagree, the Lab says that preprocessing changed the answer. If the API's pipeline
+  cannot read an image but the other can, the Lab shows the one that worked.
+
+The Lab never claims a reading is correct: confidence is the model's softmax score, not a guarantee. Uploads are
+processed in memory and not stored. The Lab is a separate JavaScript chunk, so visitors who only read digits never
+download it.
+
+## Learning Mode
+
+Open **Learn** in the React app (`/react/#/learn`), choose a photo or one of ten real MNIST test digits, and follow it
+through the network. Everything numeric comes from the loaded model (`POST /v1/explain`):
+
+1. **Convolution, one spot at a time.** Drag a 3x3 window over your digit (or use the arrow keys), pick any of the 32
+   first-layer filters, and see the real arithmetic: nine pixel × weight products, the sum, the bias, and ReLU.
+2. **Max pooling.** Pick a 2x2 block of the feature map and see the four values and the one that survives.
+3. **The rest of the network.** The 64 second-layer maps, the pooled maps, the 1,600-number flatten, the 128-unit dense
+   layer and the final probabilities, all real activations from your digit.
+
+**The steps are verified, not just displayed.** The browser recomputes each convolution and pooling result from the
+model's real weights and input, then compares it with the model's own activation and shows a pass or fail. The backend
+test suite checks the same thing exhaustively (all 21,632 first-layer outputs agree within 0.0005, and pooling agrees
+exactly), and a browser test corrupts the data in transit to prove the check can fail.
+
+Only the short prose descriptions of each layer are explanation; every image and number is real. Maps in the deeper
+layers are each scaled to their own range for display, and are labelled as such.
+
+## Privacy
+
+Reading history in the React app is stored in your browser's `localStorage` only: digit, confidence, source and timing.
+Images are never stored, and nothing is sent to a server for history. Use **Clear history** to remove it.
 
 ## Tips for the best results
 

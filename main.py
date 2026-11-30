@@ -17,20 +17,24 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
-from typing import Annotated, Any, AsyncIterator
+from time import perf_counter
+from typing import Annotated, Any, AsyncIterator, Literal
 from urllib.parse import urlparse
 
 import numpy as np
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from digitreader.preprocessing import PreprocessError, prepare_tensor
+from digitreader.explain import explanation_payload
+from digitreader.lab import build_stages, tensor_rows
+from digitreader.preprocessing import PreprocessError, analyze_gray, decode_image, prepare_tensor
 
 logger = logging.getLogger("digit2text")
 
@@ -85,6 +89,40 @@ class DigitResponse(BaseModel):
     confidence: float = Field(ge=0, le=1)
     top_predictions: list[Candidate] = Field(description="Top 3 candidates, best first.")
     warnings: list[str] = []
+    model_input: list[list[float]] | None = Field(
+        None,
+        description="The exact 28x28 model input (values 0-1). Only present when include_input=true.",
+    )
+
+
+class StageOut(BaseModel):
+    key: str
+    label: str
+    description: str
+    width: int
+    height: int
+    image: str = Field(description="PNG data URI of this pipeline stage.")
+    provenance: Literal["pipeline"] = Field(
+        "pipeline", description="Every stage is a real intermediate of the production pipeline."
+    )
+
+
+class ModePrediction(BaseModel):
+    mode: Literal["original", "robust"]
+    active: bool = Field(description="Whether this is the pipeline the API uses for /v1/convert.")
+    digit: int | None = None
+    confidence: float | None = None
+    probabilities: list[float] | None = Field(None, description="Softmax over digits 0-9, from the real model.")
+    error: str | None = Field(None, description="Why this pipeline could not read the image.")
+
+
+class PreprocessResponse(BaseModel):
+    shown_mode: Literal["original", "robust"] = Field(description="Which pipeline the stages come from.")
+    stages: list[StageOut]
+    tensor: list[list[float]] = Field(description="The 28x28 model input, values in [0, 1].")
+    meta: dict[str, Any]
+    predictions: list[ModePrediction]
+    timings_ms: dict[str, float] = Field(description="Server-side time for the shown pipeline.")
 
 
 class StatusResponse(BaseModel):
@@ -178,8 +216,9 @@ def _prepare_tensor(contents: bytes) -> np.ndarray:
 # --------------------------------------------------------------------------- #
 # Recognition
 # --------------------------------------------------------------------------- #
-def _recognize(contents: bytes, classifier: DigitClassifier) -> DigitResponse:
-    probabilities = classifier.predict(_prepare_tensor(contents))
+def _recognize(contents: bytes, classifier: DigitClassifier, include_input: bool = False) -> DigitResponse:
+    tensor = _prepare_tensor(contents)
+    probabilities = classifier.predict(tensor)
     ranked = np.argsort(probabilities)[::-1][:3]
     digit = int(ranked[0])
     confidence = float(probabilities[digit])
@@ -197,6 +236,7 @@ def _recognize(contents: bytes, classifier: DigitClassifier) -> DigitResponse:
             Candidate(digit=int(i), probability=float(probabilities[i])) for i in ranked
         ],
         warnings=warnings,
+        model_input=np.round(tensor[0, :, :, 0].astype(np.float64), 4).tolist() if include_input else None,
     )
 
 
@@ -230,6 +270,96 @@ def _websocket_origin_allowed(ws: WebSocket) -> bool:
         return True
     allowed = {o.rstrip("/") for o in settings.cors_origins}
     return origin.rstrip("/") in allowed or urlparse(origin).netloc == ws.headers.get("host", "")
+
+
+_LAB_MODES: dict[str, dict[str, bool]] = {
+    "original": {"robust": False, "stretch_contrast": False},
+    "robust": {"robust": True, "stretch_contrast": True},
+}
+
+
+def _preprocess_lab(contents: bytes, classifier: DigitClassifier) -> PreprocessResponse:
+    """Run both pipelines on one upload and report every stage of the one worth showing."""
+    try:
+        gray = decode_image(contents, settings.max_image_pixels)
+    except PreprocessError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+    active = "robust" if settings.robust_preprocessing else "original"
+    outcomes: dict[str, Any] = {}
+    timings: dict[str, dict[str, float]] = {}
+    for mode, options in _LAB_MODES.items():
+        started = perf_counter()
+        try:
+            result = analyze_gray(gray, min_ink_ratio=settings.min_ink_ratio, **options)
+        except PreprocessError as exc:
+            outcomes[mode] = exc.detail
+            continue
+        prepared = perf_counter()
+        probabilities = classifier.predict(result.tensor)
+        timings[mode] = {
+            "preprocess": round((prepared - started) * 1000, 2),
+            "inference": round((perf_counter() - prepared) * 1000, 2),
+        }
+        outcomes[mode] = (result, probabilities)
+
+    # Prefer the pipeline the API uses; if it failed but the other worked, show that one instead.
+    shown = next((m for m in (active, *_LAB_MODES) if not isinstance(outcomes[m], str)), None)
+    if shown is None:
+        raise HTTPException(status_code=422, detail=outcomes[active])
+
+    predictions = []
+    for mode in _LAB_MODES:
+        outcome = outcomes[mode]
+        if isinstance(outcome, str):
+            predictions.append(ModePrediction(mode=mode, active=mode == active, error=outcome))
+            continue
+        probabilities = outcome[1]
+        digit = int(np.argmax(probabilities))
+        predictions.append(
+            ModePrediction(
+                mode=mode,
+                active=mode == active,
+                digit=digit,
+                confidence=float(probabilities[digit]),
+                probabilities=[round(float(p), 6) for p in probabilities],
+            )
+        )
+    result = outcomes[shown][0]
+    return PreprocessResponse(
+        shown_mode=shown,
+        stages=[StageOut(**stage) for stage in build_stages(result)],
+        tensor=tensor_rows(result),
+        meta=result.meta,
+        predictions=predictions,
+        timings_ms=timings[shown],
+    )
+
+
+def _explain(contents: bytes, classifier: DigitClassifier, architecture: dict[str, Any]) -> dict[str, Any]:
+    """Real input, weights and activations for Learning Mode (same pipeline the API uses)."""
+    try:
+        gray = decode_image(contents, settings.max_image_pixels)
+        mode = "robust" if settings.robust_preprocessing else "original"
+        result = analyze_gray(gray, min_ink_ratio=settings.min_ink_ratio, **_LAB_MODES[mode])
+    except PreprocessError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+    outputs = classifier.trace(result.tensor)
+    first = classifier.layers()[0]
+    if first.__class__.__name__ != "Conv2D" or first.get_config().get("activation") != "relu":
+        raise HTTPException(501, "Learning Mode needs a ReLU convolution as the first layer.")
+    weights, bias = (np.asarray(w) for w in first.get_weights())
+    try:
+        payload = explanation_payload(result.tensor, outputs, weights, bias)
+    except ValueError as exc:
+        raise HTTPException(501, str(exc)) from exc
+    return {
+        "shown_mode": mode,
+        "layers": architecture["layers"],
+        "total_params": architecture["total_params"],
+        **payload,
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -380,6 +510,8 @@ app = FastAPI(
     version="2.1.0",
     lifespan=lifespan,
 )
+# Activations and weights are large, repetitive JSON: compress anything over 1 KB.
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.rstrip("/") for origin in settings.cors_origins],
@@ -420,19 +552,10 @@ def _get_classifier(request: Request) -> DigitClassifier:
 
 @app.get("/", include_in_schema=False)
 async def root() -> Response:
-    """Serve the frontend (index.html next to this file) if present, else the API docs."""
-    page = APP_DIR / "index.html"
-    return FileResponse(page) if page.is_file() else RedirectResponse("/docs")
-
-
-@app.get("/visualize", include_in_schema=False)
-@app.get("/visualize.html", include_in_schema=False)
-async def visualize_page() -> Response:
-    """The 3D network visualizer (visualize.html next to this file)."""
-    page = APP_DIR / "visualize.html"
-    if not page.is_file():
-        raise HTTPException(404, "visualize.html was not found next to main.py.")
-    return FileResponse(page)
+    """Open the modern React interface by default."""
+    if (FRONTEND_DIST / "index.html").is_file():
+        return RedirectResponse("/react/")
+    return RedirectResponse("/docs")
 
 
 FRONTEND_DIST = APP_DIR / "frontend" / "dist"
@@ -480,10 +603,11 @@ async def ready(request: Request) -> StatusResponse:
 async def convert(
     request: Request,
     file: Annotated[UploadFile, File(description="Image containing one handwritten digit")],
+    include_input: Annotated[bool, Query(description="Also return the exact 28x28 model input.")] = False,
 ) -> DigitResponse:
     classifier = _get_classifier(request)
     contents = await _read_limited(file)
-    return await run_in_threadpool(_recognize, contents, classifier)
+    return await run_in_threadpool(_recognize, contents, classifier, include_input)
 
 
 @app.get("/v1/model", tags=["visualizer"], summary="Architecture plus training data for the visualizer")
@@ -514,6 +638,49 @@ async def trace(
     return await run_in_threadpool(_trace, contents, classifier)
 
 
+@app.post(
+    "/v1/preprocess",
+    response_model=PreprocessResponse,
+    tags=["visualizer"],
+    summary="Show every real preprocessing stage, and how each pipeline reads the image",
+    responses={
+        413: {"description": "Image too large"},
+        415: {"description": "Unsupported or unreadable image"},
+        422: {"description": "No digit found by either pipeline"},
+    },
+)
+async def preprocess(
+    request: Request,
+    file: Annotated[UploadFile, File(description="Image containing one handwritten digit")],
+) -> PreprocessResponse:
+    classifier = _get_classifier(request)
+    contents = await _read_limited(file)
+    return await run_in_threadpool(_preprocess_lab, contents, classifier)
+
+
+@app.post(
+    "/v1/explain",
+    tags=["visualizer"],
+    summary="Real input, first-layer weights and every layer's activations, for Learning Mode",
+    responses={
+        413: {"description": "Image too large"},
+        415: {"description": "Unsupported or unreadable image"},
+        422: {"description": "No digit found"},
+        501: {"description": "Model architecture not supported by Learning Mode"},
+    },
+)
+async def explain(
+    request: Request,
+    file: Annotated[UploadFile, File(description="Image containing one handwritten digit")],
+) -> dict[str, Any]:
+    classifier = _get_classifier(request)
+    architecture = getattr(request.app.state, "architecture", None)
+    if architecture is None:
+        raise HTTPException(503, "Model is not loaded.")
+    contents = await _read_limited(file)
+    return await run_in_threadpool(_explain, contents, classifier, architecture)
+
+
 # --------------------------------------------------------------------------- #
 # Additional endpoints
 # --------------------------------------------------------------------------- #
@@ -530,7 +697,11 @@ async def trace(
         503: {"description": "Model not loaded"},
     },
 )
-async def convert_base64(request: Request, body: Base64Request) -> DigitResponse:
+async def convert_base64(
+    request: Request,
+    body: Base64Request,
+    include_input: Annotated[bool, Query(description="Also return the exact 28x28 model input.")] = False,
+) -> DigitResponse:
     classifier = _get_classifier(request)
     raw = body.image.strip()
     if len(raw) > _max_b64_chars():
@@ -549,7 +720,7 @@ async def convert_base64(request: Request, body: Base64Request) -> DigitResponse
             413,
             f"Image exceeds the {settings.max_upload_bytes // (1024 * 1024)} MB limit.",
         )
-    return await run_in_threadpool(_recognize, contents, classifier)
+    return await run_in_threadpool(_recognize, contents, classifier, include_input)
 
 
 @app.get(
