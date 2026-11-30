@@ -1,54 +1,46 @@
-import React from "react";
-import { motion } from "framer-motion";
+import { percent } from "../lib/lab";
 
-export default function History({ readings, current, onSelect }) {
-  if (!readings || readings.length === 0) return null;
-
+export default function History({ readings, current, onSelect, onClear }) {
+  if (readings.length === 0) return null;
   return (
-    <div className="mt-8 pt-6 border-t border-white/10">
-      <div className="flex items-center justify-between mb-3">
-        <h3 className="font-display font-bold text-sm tracking-wide text-on-desk-muted uppercase">
-          Earlier Readings in this Session
-        </h3>
-        <span className="text-xs text-on-desk-muted font-mono">
-          {readings.length} {readings.length === 1 ? "entry" : "entries"}
-        </span>
+    <section aria-labelledby="history-h" className="glass-card p-4 sm:p-5">
+      <div className="flex items-center justify-between gap-3 mb-3">
+        <h2 id="history-h" className="font-display font-bold text-base">
+          Recent readings <span className="font-normal text-muted text-sm">· saved in this browser</span>
+        </h2>
+        <div className="flex items-center gap-3">
+          <span className="text-xs text-muted font-mono">
+            {readings.length} {readings.length === 1 ? "entry" : "entries"}
+          </span>
+          {onClear && (
+            <button type="button" onClick={onClear} aria-label="Clear reading history" className="text-xs font-semibold text-muted underline underline-offset-2 hover:text-on-desk">
+              Clear history
+            </button>
+          )}
+        </div>
       </div>
-
-      <div className="flex gap-2.5 overflow-x-auto pb-2 history-scroll">
-        {readings.map((reading) => {
-          const isSelected = current && current.id === reading.id;
+      <ul className="flex gap-2.5 overflow-x-auto pb-1 history-scroll" data-lenis-prevent>
+        {readings.map((r) => {
+          const active = current?.id === r.id;
           return (
-            <motion.button
-              key={reading.id}
-              type="button"
-              onClick={() => onSelect(reading)}
-              whileHover={{ y: -2 }}
-              whileTap={{ scale: 0.96 }}
-              className={`flex-none flex items-center gap-3 p-2.5 pr-4 rounded-md border transition-all text-left ${
-                isSelected
-                  ? "bg-paper border-stamp shadow-md"
-                  : "bg-paper/90 border-transparent hover:border-white/30"
-              }`}
-            >
-              {/* Digit Box */}
-              <div className="w-10 h-10 rounded bg-[#D3DEC2] flex items-center justify-center font-display font-extrabold text-2xl text-ink border border-ink/30">
-                {reading.digit}
-              </div>
-
-              {/* Meta */}
-              <div className="flex flex-col">
-                <span className="text-xs font-bold text-ink-deep font-display leading-tight">
-                  {reading.word || `Digit ${reading.digit}`}
-                </span>
-                <span className="text-[11px] font-mono text-muted">
-                  {(reading.confidence * 100).toFixed(1)}% · {reading.source}
-                </span>
-              </div>
-            </motion.button>
+            <li key={r.id} className="flex-none">
+              <button
+                type="button"
+                onClick={() => onSelect(r)}
+                aria-pressed={active}
+                aria-label={`Reading ${r.digit}, ${percent(r.confidence, 0)} confidence, from ${r.source || "unknown source"}`}
+                className={`w-[86px] rounded-2xl border px-3 py-2.5 text-left transition-colors ${
+                  active ? "border-ink bg-ink/15" : "border-rule bg-paper/40 hover:border-rule-dim"
+                }`}
+              >
+                <span className="block font-display font-bold text-3xl leading-none gradient-text">{r.digit}</span>
+                <span className="block mt-1 text-[11px] font-mono text-muted">{percent(r.confidence, 0)}</span>
+                <span className="block text-[10px] text-muted truncate">{r.source}</span>
+              </button>
+            </li>
           );
         })}
-      </div>
-    </div>
+      </ul>
+    </section>
   );
 }

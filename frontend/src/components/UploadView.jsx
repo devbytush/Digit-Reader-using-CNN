@@ -108,10 +108,10 @@ export default function UploadView({ onRecognize, loading }) {
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        className={`relative w-full aspect-square rounded-lg border-2 border-dashed transition-all cursor-pointer overflow-hidden flex flex-col items-center justify-center p-6 text-center select-none ${
+        className={`relative w-full aspect-square rounded-2xl border-2 border-dashed transition-all cursor-pointer overflow-hidden flex flex-col items-center justify-center p-6 text-center select-none ${
           isDragging
             ? "border-stamp bg-stamp/10 scale-[0.99]"
-            : "border-ink/50 bg-[#D3DEC2] hover:border-ink hover:bg-paper-dim/80"
+            : "border-ink/50 bg-paper/60 backdrop-blur-sm hover:border-ink hover:bg-paper-dim/80"
         }`}
       >
         {previewUrl ? (
@@ -154,7 +154,7 @@ export default function UploadView({ onRecognize, loading }) {
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
-          className="w-full py-2 px-4 rounded bg-ink text-paper font-semibold text-xs hover:bg-ink-deep active:scale-95 transition-all shadow-sm"
+          className="w-full py-2 px-4 rounded-full bg-ink text-paper font-semibold text-xs hover:bg-ink-deep active:scale-95 transition-all shadow-sm"
         >
           {previewUrl ? "Choose Another Photo" : "Choose a Photo"}
         </button>

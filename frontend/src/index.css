@@ -2,146 +2,130 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ───────────────────────────── Base ───────────────────────────── */
+/* ════════════════════════════ Theme tokens ════════════════════════════
+   One source of truth: src/lib/theme.test.js parses this file and checks WCAG contrast for both themes. */
+:root {
+  color-scheme: dark;
+  --bg: 6 9 20;          --bg-2: 13 19 40;
+  --text: 233 238 252;   --muted: 180 190 216;
+  --ink: 77 225 255;     --ink-deep: 165 240 255;
+  --violet: 155 123 255;
+  --stamp: 255 122 102;  --stamp-deep: 255 180 166;
+  --amber: 255 200 100;
+  --paper: 16 24 52;     --paper-dim: 28 40 78;
+  --rule: 56 68 108;     --rule-soft: 74 88 134;   --rule-dim: 96 112 164;
+  --edge: 255 255 255;   --edge-a: 0.14;   --glass-a: 0.07;   --shine-a: 0.30;
+  --shadow: 0 30px 80px -24px rgb(0 0 0 / 0.65);
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: 236 241 252;     --bg-2: 224 232 248;
+  --text: 15 23 42;      --muted: 66 80 104;
+  --ink: 3 105 161;      --ink-deep: 2 78 125;
+  --violet: 109 40 217;
+  --stamp: 220 60 40;    --stamp-deep: 176 38 20;
+  --amber: 146 84 0;
+  --paper: 255 255 255;  --paper-dim: 232 238 250;
+  --rule: 196 206 228;   --rule-soft: 176 188 216;  --rule-dim: 150 164 198;
+  --edge: 15 23 42;      --edge-a: 0.10;   --glass-a: 0.55;   --shine-a: 0.9;
+  --shadow: 0 24px 60px -24px rgb(30 50 110 / 0.35);
+}
 
+/* ════════════════════════════ Base ════════════════════════════ */
 @layer base {
-  *,
-  *::before,
-  *::after {
-    box-sizing: border-box;
-  }
-
-  html {
-    color-scheme: dark;
-    scroll-behavior: smooth;
-  }
-
-  html.lenis,
-  html.lenis body {
-    height: auto;
-  }
-
-  .lenis.lenis-smooth {
-    scroll-behavior: auto !important;
-  }
-
-  body {
-    margin: 0;
-    overflow-x: hidden;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-  }
-
-  ::selection {
-    background: rgba(111, 140, 255, 0.3);
-    color: #fff;
-  }
-
-  :focus-visible {
-    outline: 2px solid #FF6A4D;
-    outline-offset: 3px;
-  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  html.lenis, html.lenis body { height: auto; }
+  .lenis.lenis-smooth { scroll-behavior: auto !important; }
+  body { margin: 0; overflow-x: hidden; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+  ::selection { background: rgb(var(--ink) / 0.3); }
+  :focus-visible { outline: 2px solid rgb(var(--ink)); outline-offset: 3px; border-radius: 6px; }
+  h1, h2, h3 { text-wrap: balance; }
 }
 
-/* ───────────────────────── Ambient grid ───────────────────────── */
-
-.ambient-grid {
-  background-image:
-    linear-gradient(rgba(255,255,255,0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255,255,255,0.035) 1px, transparent 1px);
-  background-size: 28px 28px;
+/* ════════════════════════════ Aurora backdrop (CSS only, no WebGL cost) ════════════════════════════ */
+.aurora { position: fixed; inset: 0; z-index: -1; overflow: hidden; background: rgb(var(--bg)); }
+.aurora::before, .aurora::after {
+  content: ""; position: absolute; width: 70vmax; height: 70vmax; border-radius: 50%; filter: blur(90px); opacity: 0.45;
+}
+.aurora::before { top: -25vmax; left: -15vmax; background: radial-gradient(circle, rgb(var(--ink) / 0.55), transparent 65%); animation: drift-a 26s ease-in-out infinite alternate; }
+.aurora::after  { bottom: -30vmax; right: -20vmax; background: radial-gradient(circle, rgb(var(--violet) / 0.5), transparent 65%); animation: drift-b 32s ease-in-out infinite alternate; }
+:root[data-theme="light"] .aurora::before, :root[data-theme="light"] .aurora::after { opacity: 0.4; }
+@keyframes drift-a { to { transform: translate3d(14vmax, 10vmax, 0) scale(1.1); } }
+@keyframes drift-b { to { transform: translate3d(-12vmax, -9vmax, 0) scale(1.15); } }
+.aurora-grid {
+  position: absolute; inset: 0;
+  background-image: linear-gradient(rgb(var(--edge) / 0.04) 1px, transparent 1px), linear-gradient(90deg, rgb(var(--edge) / 0.04) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse at 50% 30%, #000 20%, transparent 75%);
 }
 
-/* ──────────────────────── Paper texture ───────────────────────── */
-
-.paper-bg {
-  background-color: #E3EBD6;
-  background-image:
-    linear-gradient(#B8C9A6 1px, transparent 1px),
-    linear-gradient(90deg, #B8C9A6 1px, transparent 1px),
-    linear-gradient(#D0DCC2 1px, transparent 1px),
-    linear-gradient(90deg, #D0DCC2 1px, transparent 1px);
-  background-size: 140px 140px, 140px 140px, 28px 28px, 28px 28px;
+@layer components {
+/* ════════════════════════════ Glass ════════════════════════════ */
+.glass-panel, .glass-card, .glass-nav {
+  position: relative;
+  color: rgb(var(--text));
+  background: linear-gradient(140deg, rgb(var(--paper) / calc(var(--glass-a) + 0.10)), rgb(var(--paper) / var(--glass-a)));
+  border: 1px solid rgb(var(--edge) / var(--edge-a));
+  backdrop-filter: blur(24px) saturate(165%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  box-shadow: var(--shadow), inset 0 1px 0 rgb(var(--edge) / calc(var(--shine-a) * 0.35));
+}
+.glass-panel { border-radius: 28px; }
+.glass-card { border-radius: 18px; box-shadow: inset 0 1px 0 rgb(var(--edge) / calc(var(--shine-a) * 0.25)); }
+.glass-nav { border-radius: 999px; }
+/* Specular edge highlight: a soft diagonal sheen that makes the panels read as glass */
+.glass-panel::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(120deg, rgb(var(--edge) / calc(var(--shine-a) * 0.12)) 0%, transparent 35%, transparent 70%, rgb(var(--ink) / 0.06) 100%);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass-panel, .glass-card, .glass-nav { background: rgb(var(--paper) / 0.94); }
 }
 
-/* ──────────────────── Custom scrollbar ────────────────────────── */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
+  padding: 0.55rem 1.1rem; border-radius: 999px; font-weight: 600; font-size: 0.875rem;
+  border: 1px solid rgb(var(--edge) / var(--edge-a)); color: rgb(var(--text));
+  background: rgb(var(--paper) / 0.5); backdrop-filter: blur(10px);
+  transition: transform .2s cubic-bezier(.2,.8,.2,1), background .2s, border-color .2s, box-shadow .2s;
+}
+.btn:hover:not(:disabled) { background: rgb(var(--paper-dim) / 0.8); border-color: rgb(var(--ink) / 0.5); }
+.btn:active:not(:disabled) { transform: scale(0.97); }
+.btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.btn-primary {
+  color: #04101c; border-color: transparent;
+  background: linear-gradient(135deg, rgb(var(--ink)), rgb(var(--violet)));
+  box-shadow: 0 8px 30px -8px rgb(var(--ink) / 0.6);
+}
+:root[data-theme="light"] .btn-primary { color: #fff; }
+.btn-primary:hover:not(:disabled) { background: linear-gradient(135deg, rgb(var(--ink)), rgb(var(--violet))); filter: brightness(1.1); }
 
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+.gradient-text {
+  background: linear-gradient(100deg, rgb(var(--ink-deep)), rgb(var(--violet)) 60%, rgb(var(--stamp)));
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
 }
 
-::-webkit-scrollbar-track {
-  background: transparent;
-}
+/* ════════════════════════════ Legacy hooks still used by components ════════════════════════════ */
+.sheet { border-radius: 28px; }
+.paper-bg { background: none; }
+.drawing-canvas { touch-action: none; cursor: crosshair; -webkit-touch-callout: none; user-select: none; }
+.confidence-fill { transition: width 0.8s cubic-bezier(0.3, 0.8, 0.2, 1); }
+.history-scroll { scrollbar-width: none; -ms-overflow-style: none; }
+.history-scroll::-webkit-scrollbar { display: none; }
+.sr-only-focusable:not(:focus):not(:focus-within) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-::-webkit-scrollbar-thumb {
-  background: rgba(143, 165, 151, 0.4);
-  border-radius: 3px;
-}
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgb(var(--muted) / 0.35); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: rgb(var(--muted) / 0.55); }
 
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(143, 165, 151, 0.6);
-}
-
-/* ───────────────────── Drawing canvas ─────────────────────────── */
-
-.drawing-canvas {
-  touch-action: none;
-  cursor: crosshair;
-  -webkit-touch-callout: none;
-  user-select: none;
-}
-
-/* ──────────────────── Confidence bar ──────────────────────────── */
-
-.confidence-fill {
-  transition: width 0.8s cubic-bezier(0.3, 0.8, 0.2, 1);
-}
-
-/* ──────────────────── Stamp animation ─────────────────────────── */
-
-.stamp-enter {
-  animation: stampLand 0.52s cubic-bezier(0.2, 0.9, 0.25, 1.08) forwards;
-}
-
-@keyframes stampLand {
-  0%   { opacity: 0; transform: rotate(-10deg) scale(1.6); }
-  55%  { opacity: 1; transform: rotate(-3deg) scale(0.97); }
-  100% { opacity: 1; transform: rotate(-3deg) scale(1); }
-}
-
-/* ──────────────────── Tab indicator ───────────────────────────── */
-
-.tab-indicator {
-  transition: transform 0.3s cubic-bezier(0.3, 0.8, 0.2, 1);
-}
-
-/* ──────────────────── Grid pixel animation ────────────────────── */
-
-.grid-pixel {
-  transition: opacity 0.15s ease;
-}
-
-/* ──────────────────── History scroll ──────────────────────────── */
-
-.history-scroll {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-.history-scroll::-webkit-scrollbar {
-  display: none;
-}
-
-/* ──────────────────── Reduced motion ─────────────────────────── */
-
+/* ════════════════════════════ Reduced motion ════════════════════════════ */
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important; scroll-behavior: auto !important;
   }
+  .aurora::before, .aurora::after { animation: none; }
 }
